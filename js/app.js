@@ -331,7 +331,8 @@ let featuredCarouselCleanup = null;
 let selectedProductSize = "";
 let galleryTouch = null;
 let galleryDrag = null;
-let lectorImagenAdmin = null;
+let archivoImagenAdmin = null;
+let urlVistaPreviaImagenAdmin = "";
 
 function crearSlug(texto) {
   return String(texto)
@@ -1189,15 +1190,14 @@ function restaurarRuta404() {
 function obtenerRuta() {
   let pathname;
   try {
-    pathname = decodeURIComponent(window.location.pathname);
+    pathname = decodeURIComponent(
+      window.location.pathname.replace(/^\/sorelle(?=\/|$)/, "") || "/"
+    );
   } catch (error) {
     console.error("La dirección solicitada contiene caracteres no válidos.", error);
     return { tipo: "no-encontrado" };
   }
 
-  if (BASE_PATH && (pathname === BASE_PATH || pathname.startsWith(`${BASE_PATH}/`))) {
-    pathname = pathname.slice(BASE_PATH.length) || "/";
-  }
   const ruta = pathname.replace(/\/+$/, "") || "/";
   if (ruta === "/" || ruta === "/inicio") return { tipo: "inicio" };
   if (ruta === "/admin") return { tipo: "admin" };
@@ -1443,9 +1443,29 @@ function actualizarListadoAdmin() {
 function actualizarVistaPreviaAdmin(imagen) {
   const vistaPrevia = document.querySelector("#admin-image-preview");
   if (!vistaPrevia) return;
-  vistaPrevia.src = imagen && esImagenAdmitida(imagen)
-    ? obtenerRutaImagen(imagen)
+  vistaPrevia.src = imagen && imagen.startsWith("blob:")
+    ? imagen
+    : imagen && esImagenAdmitida(imagen)
+      ? obtenerRutaImagen(imagen)
     : IMAGEN_RESPALDO;
+}
+
+async function subirImagenProducto(archivo, idProducto) {
+  const nombreArchivo = String(archivo.name || "imagen")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .slice(-100);
+  const rutaStorage = `${idProducto}-${Date.now()}-${nombreArchivo}`;
+  const { error } = await supabaseClient.storage
+    .from("productos")
+    .upload(rutaStorage, archivo, {
+      upsert: true,
+      contentType: archivo.type
+    });
+  if (error) throw error;
+
+  const { data } = supabaseClient.storage.from("productos").getPublicUrl(rutaStorage);
+  if (!data?.publicUrl) throw new Error("Supabase no devolvió la URL pública de la imagen.");
+  return { rutaStorage, publicUrl: data.publicUrl };
 }
 
 function validarImagenAdmin(imagen) {
@@ -1466,7 +1486,7 @@ function validarImagenAdmin(imagen) {
 }
 
 function abrirEditorProducto(id = null) {
-  cancelarLecturaImagenAdmin();
+  limpiarSeleccionImagenAdmin();
   const formulario = document.querySelector("#admin-product-form");
   const titulo = document.querySelector("#admin-product-title");
   const producto = id === null ? null : productos.find((item) => item.id === id);
@@ -1552,7 +1572,9 @@ async function guardarProductoAdmin(evento) {
 
   let imagen;
   try {
-    imagen = imagenBase64 || validarImagenAdmin(datos.get("imagenUrl"));
+    imagen = archivoImagenAdmin
+      ? existente?.imagenes?.[0] || IMAGEN_RESPALDO
+      : imagenBase64 || validarImagenAdmin(datos.get("imagenUrl"));
   } catch (error) {
     mostrarMensajeAdmin(error.message, true, "#admin-image-error");
     return;
@@ -1597,9 +1619,21 @@ async function guardarProductoAdmin(evento) {
     return;
   }
 
+  const archivoImagen = archivoImagenAdmin;
   const botonGuardar = document.querySelector("#admin-save-product");
+  const inputImagen = document.querySelector("#admin-image-file");
   if (botonGuardar) botonGuardar.disabled = true;
+  if (inputImagen) inputImagen.disabled = true;
+  let rutaImagenSubida = "";
+  let guardadoEnTabla = false;
   try {
+    if (archivoImagen) {
+      const resultadoImagen = await subirImagenProducto(archivoImagen, id);
+      imagen = resultadoImagen.publicUrl;
+      rutaImagenSubida = resultadoImagen.rutaStorage;
+      producto.imagenes = [imagen];
+    }
+
     let filaGuardada;
     if (existente) {
       const cambios = productoParaSupabase(producto);
@@ -1622,27 +1656,43 @@ async function guardarProductoAdmin(evento) {
       filaGuardada = data;
     }
 
+    guardadoEnTabla = true;
     const productoGuardado = productoDesdeSupabase(filaGuardada);
     productos = existente
       ? productos.map((item) => item.id === existente.id ? productoGuardado : item)
       : [...productos, productoGuardado];
     avisoAdminSupabase = "";
+    limpiarSeleccionImagenAdmin();
     renderizarRuta();
   } catch (error) {
+    if (rutaImagenSubida && !guardadoEnTabla) {
+      try {
+        const { error: errorLimpieza } = await supabaseClient.storage
+          .from("productos")
+          .remove([rutaImagenSubida]);
+        if (errorLimpieza) console.error("No se pudo limpiar la imagen después de fallar el guardado del producto.", errorLimpieza);
+      } catch (errorLimpieza) {
+        console.error("No se pudo limpiar la imagen después de fallar el guardado del producto.", errorLimpieza);
+      }
+    }
     avisoAdminSupabase = obtenerMensajeErrorSupabase(
       error,
-      "No se pudo guardar la prenda en Supabase. Revisa los permisos, las políticas RLS y las columnas de la tabla productos."
+      "No se pudo subir la imagen o guardar la prenda. Comprueba el bucket productos y las políticas RLS de Storage y de la tabla productos."
     );
     mostrarMensajeAdmin(avisoAdminSupabase, true);
     if (botonGuardar) botonGuardar.disabled = false;
+    if (inputImagen) inputImagen.disabled = false;
   }
 }
 
 function procesarImagenCargada(evento) {
   const archivo = evento.target.files?.[0];
-  if (!archivo) return;
+  if (!archivo) {
+    limpiarSeleccionImagenAdmin();
+    return;
+  }
   const archivoInput = evento.target;
-  cancelarLecturaImagenAdmin();
+  limpiarSeleccionImagenAdmin();
 
   if (!archivo.type.startsWith("image/")) {
     archivoInput.value = "";
@@ -1655,49 +1705,26 @@ function procesarImagenCargada(evento) {
     return;
   }
 
-  const lector = new FileReader();
-  lectorImagenAdmin = lector;
-  const botonGuardar = document.querySelector("#admin-save-product");
-  if (botonGuardar) botonGuardar.disabled = true;
-  lector.addEventListener("load", () => {
-    if (lectorImagenAdmin !== lector) return;
-    lectorImagenAdmin = null;
-    const boton = document.querySelector("#admin-save-product");
-    if (boton) boton.disabled = false;
-    if (typeof lector.result !== "string" || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(lector.result)) {
-      mostrarMensajeAdmin("No se pudo convertir el archivo a una imagen compatible.", true, "#admin-image-error");
-      return;
-    }
-    const imagenData = document.querySelector("#admin-image-data");
-    const urlInput = document.querySelector("#admin-image-url");
-    if (!imagenData || !urlInput) return;
-    imagenData.value = lector.result;
-    urlInput.value = "";
-    actualizarVistaPreviaAdmin(lector.result);
-    mostrarMensajeAdmin("", false, "#admin-image-error");
-  });
-  lector.addEventListener("error", () => {
-    if (lectorImagenAdmin !== lector) return;
-    lectorImagenAdmin = null;
-    const boton = document.querySelector("#admin-save-product");
-    if (boton) boton.disabled = false;
-    mostrarMensajeAdmin("Ocurrió un error al leer el archivo de imagen.", true, "#admin-image-error");
-  });
-  lector.readAsDataURL(archivo);
+  archivoImagenAdmin = archivo;
+  urlVistaPreviaImagenAdmin = URL.createObjectURL(archivo);
+  const imagenData = document.querySelector("#admin-image-data");
+  const urlInput = document.querySelector("#admin-image-url");
+  if (imagenData) imagenData.value = "";
+  if (urlInput) urlInput.value = "";
+  actualizarVistaPreviaAdmin(urlVistaPreviaImagenAdmin);
+  mostrarMensajeAdmin("", false, "#admin-image-error");
 }
 
-function cancelarLecturaImagenAdmin() {
-  if (!lectorImagenAdmin) return;
-  const lector = lectorImagenAdmin;
-  lectorImagenAdmin = null;
-  if (lector.readyState === FileReader.LOADING) lector.abort();
-  const botonGuardar = document.querySelector("#admin-save-product");
-  if (botonGuardar) botonGuardar.disabled = false;
+function limpiarSeleccionImagenAdmin() {
+  archivoImagenAdmin = null;
+  if (urlVistaPreviaImagenAdmin) URL.revokeObjectURL(urlVistaPreviaImagenAdmin);
+  urlVistaPreviaImagenAdmin = "";
 }
 
 function renderizarRuta() {
   limpiarCarruselDestacadas();
   const ruta = obtenerRuta();
+  if (ruta.tipo !== "admin") limpiarSeleccionImagenAdmin();
   selectedProductSize = "";
 
   switch (ruta.tipo) {
@@ -1961,6 +1988,7 @@ document.addEventListener("click", (evento) => {
       break;
     }
     case "admin-close-product-modal":
+      limpiarSeleccionImagenAdmin();
       cerrarModal(accion);
       break;
     default:
@@ -1981,7 +2009,7 @@ document.addEventListener("input", (evento) => {
     return;
   }
   if (evento.target.matches("#admin-image-url")) {
-    cancelarLecturaImagenAdmin();
+    limpiarSeleccionImagenAdmin();
     const imagenData = document.querySelector("#admin-image-data");
     const archivo = document.querySelector("#admin-image-file");
     if (imagenData) imagenData.value = "";
