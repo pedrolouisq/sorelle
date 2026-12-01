@@ -1,16 +1,30 @@
+const SUPABASE_URL = "https://lajoyglzrlbmvmifwlva.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable__p2q82H5KIuTDQaHqnoW4w_mijSt1RT";
+const BASE_PATH = window.location.pathname.startsWith("/sorelle") ? "/sorelle" : "";
+const supabaseUrlValida = (() => {
+  try {
+    return new URL(SUPABASE_URL).protocol === "https:";
+  } catch (error) {
+    return false;
+  }
+})();
+const supabaseConfigurado = supabaseUrlValida
+  && SUPABASE_URL !== "PEGA_AQUI_TU_SUPABASE_URL"
+  && SUPABASE_ANON_KEY !== "PEGA_AQUI_TU_SUPABASE_ANON_KEY"
+  && typeof window.supabase?.createClient === "function";
+const supabaseClient = supabaseConfigurado
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 const IMAGEN_RESPALDO = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 600 800%27%3E%3Crect width=%27600%27 height=%27800%27 fill=%27%23F0EDE6%27/%3E%3Cpath d=%27M180 800c18-168 39-289 75-371l-51-93 56-46 40 56 40-56 56 46-51 93c36 82 57 203 75 371%27 fill=%27none%27 stroke=%27%23C5A059%27 stroke-width=%273%27 opacity=%27.6%27/%3E%3Ctext x=%27300%27 y=%27720%27 text-anchor=%27middle%27 fill=%27%231C1C1C%27 font-family=%27Georgia,serif%27 font-size=%2728%27 letter-spacing=%278%27%3ESORELLE%3C/text%3E%3C/svg%3E";
-const PRODUCTOS_STORAGE_KEY = "sorelle-productos-v1";
-const PRODUCTOS_CATALOG_VERSION_KEY = "sorelle-catalog-version";
-const PRODUCTOS_CATALOG_VERSION = "2";
 const LIMITE_PRODUCTOS_CATALOGO = 16;
 const FEATURED_AUTOPLAY_MS = 3500;
-const ADMIN_SESSION_KEY = "sorelle-admin-session";
-const CREDENCIALES_ADMIN_DEMO = {
-  correo: "admin@sorelle.com",
-  contrasena: "sorelle2026"
-};
 const MAX_IMAGE_FILE_SIZE = 2 * 1024 * 1024;
-let avisoPersistencia = "";
+let sesionAdmin = null;
+let sesionSupabaseVerificada = false;
+let avisoAdminSupabase = "";
+let avisoCatalogoSupabase = "";
+let catalogoSupabaseVacio = false;
+let inicializacionCatalogoEnCurso = false;
 
 function crearProducto(datos) {
   const codigo = "SR-" + String(datos.id).padStart(3, "0");
@@ -163,52 +177,134 @@ function tieneStockDisponible(producto) {
   );
 }
 
-function sincronizarNuevasPrendas(lista) {
-  const idsExistentes = new Set(lista.map((producto) => producto.id));
-  const novedades = productosIniciales.filter((producto) => producto.id >= 16 && !idsExistentes.has(producto.id));
-  return [...lista, ...novedades];
+function productoDesdeSupabase(fila) {
+  const detalles = Array.isArray(fila.detalles)
+    ? fila.detalles
+    : [String(fila.detalles || fila.descripcion || "")];
+  const cuidados = Array.isArray(fila.cuidados)
+    ? fila.cuidados
+    : fila.cuidados ? [fila.cuidados] : [];
+  return normalizarProductoPersistido({
+    ...fila,
+    id: Number(fila.id),
+    precio: fila.precio === null || fila.precio === undefined ? undefined : Number(fila.precio),
+    precioAnterior: fila.precio_anterior ?? fila.precioAnterior,
+    colorNombre: fila.color_nombre ?? fila.colorNombre,
+    colorHex: fila.color_hex ?? fila.colorHex,
+    tallasAgotadas: fila.tallas_agotadas ?? fila.tallasAgotadas,
+    detalles,
+    cuidados
+  });
 }
 
-function cargarProductosPersistidos() {
-  try {
-    const guardados = window.localStorage.getItem(PRODUCTOS_STORAGE_KEY);
-    if (guardados === null) {
-      window.localStorage.setItem(PRODUCTOS_STORAGE_KEY, JSON.stringify(productosIniciales));
-      window.localStorage.setItem(PRODUCTOS_CATALOG_VERSION_KEY, PRODUCTOS_CATALOG_VERSION);
-      return productosIniciales;
-    }
+function productoParaSupabase(producto) {
+  return {
+    id: producto.id,
+    ref: producto.ref,
+    nombre: producto.nombre,
+    categoria: producto.categoria,
+    audiencia: producto.audiencia,
+    color_nombre: producto.colorNombre,
+    color_hex: producto.colorHex,
+    precio: Number.isFinite(producto.precio) ? producto.precio : null,
+    precio_anterior: Number.isFinite(producto.precioAnterior) ? producto.precioAnterior : null,
+    etiqueta: producto.etiqueta || null,
+    disponibilidad: producto.disponibilidad,
+    tallas: producto.tallas,
+    tallas_agotadas: producto.tallasAgotadas,
+    material: producto.material,
+    fit: producto.fit,
+    stock: producto.stock,
+    imagenes: producto.imagenes,
+    detalles: producto.detalles,
+    cuidados: producto.cuidados,
+    especificaciones: producto.especificaciones
+  };
+}
 
-    const lista = JSON.parse(guardados);
-    if (!Array.isArray(lista)) throw new TypeError("El catálogo guardado debe ser una lista de productos.");
-    const normalizados = lista.map(normalizarProductoPersistido);
-    if (window.localStorage.getItem(PRODUCTOS_CATALOG_VERSION_KEY) !== PRODUCTOS_CATALOG_VERSION) {
-      const sincronizados = sincronizarNuevasPrendas(normalizados);
-      window.localStorage.setItem(PRODUCTOS_STORAGE_KEY, JSON.stringify(sincronizados));
-      window.localStorage.setItem(PRODUCTOS_CATALOG_VERSION_KEY, PRODUCTOS_CATALOG_VERSION);
-      return sincronizados;
+function obtenerMensajeErrorSupabase(error, mensaje) {
+  console.error(mensaje, error);
+  return mensaje;
+}
+
+function sesionAdminActiva() {
+  return Boolean(sesionAdmin);
+}
+
+async function cargarProductosSupabase() {
+  if (!supabaseClient) return;
+  try {
+    const { data, error } = await supabaseClient
+      .from("productos")
+      .select("*")
+      .order("id", { ascending: true });
+    if (error) throw error;
+    if (!Array.isArray(data)) throw new TypeError("La respuesta de Supabase no contiene una lista de productos.");
+    catalogoSupabaseVacio = data.length === 0;
+    productos = catalogoSupabaseVacio
+      ? productosIniciales
+      : data.map(productoDesdeSupabase);
+    avisoCatalogoSupabase = "";
+    renderizarRuta();
+    if (catalogoSupabaseVacio && sesionAdminActiva() && obtenerRuta().tipo === "admin") {
+      void poblarCatalogoInicialSupabase();
     }
-    return normalizados;
-  } catch (error) {
-    avisoPersistencia = "No se pudo leer el catálogo local. Se muestran los productos iniciales; revisa el almacenamiento del navegador.";
-    console.error(avisoPersistencia, error);
-    return productosIniciales;
+  } catch (errorNormalizacion) {
+    avisoCatalogoSupabase = obtenerMensajeErrorSupabase(
+      errorNormalizacion,
+      "Supabase devolvió productos con datos inválidos. Revisa las columnas y valores de la tabla productos."
+    );
+    renderizarRuta();
   }
 }
 
-function guardarProductosPersistidos(lista) {
+async function poblarCatalogoInicialSupabase() {
+  if (!supabaseClient || !sesionAdminActiva() || !catalogoSupabaseVacio || inicializacionCatalogoEnCurso) return;
+  inicializacionCatalogoEnCurso = true;
   try {
-    window.localStorage.setItem(PRODUCTOS_STORAGE_KEY, JSON.stringify(lista));
-    avisoPersistencia = "";
-    return true;
+    const { data, error } = await supabaseClient
+      .from("productos")
+      .insert(productosIniciales.map(productoParaSupabase))
+      .select();
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length !== productosIniciales.length) {
+      throw new Error("Supabase no confirmó la inserción completa del catálogo inicial.");
+    }
+    productos = data.map(productoDesdeSupabase).sort((a, b) => a.id - b.id);
+    catalogoSupabaseVacio = false;
+    avisoCatalogoSupabase = "";
+    avisoAdminSupabase = "";
+    renderizarRuta();
   } catch (error) {
-    avisoPersistencia = "No se pudieron guardar los cambios. Revisa el espacio disponible y los permisos de almacenamiento del navegador.";
-    console.error(avisoPersistencia, error);
-    mostrarMensajeAdmin(avisoPersistencia, true);
-    return false;
+    avisoAdminSupabase = obtenerMensajeErrorSupabase(
+      error,
+      "No se pudieron insertar las prendas iniciales. Comprueba los permisos y las políticas RLS de la tabla productos."
+    );
+    mostrarMensajeAdmin(avisoAdminSupabase, true);
+  } finally {
+    inicializacionCatalogoEnCurso = false;
   }
 }
 
-let productos = cargarProductosPersistidos();
+async function verificarSesionSupabase() {
+  if (!supabaseClient) return;
+  try {
+    const { data, error } = await supabaseClient.auth.getSession();
+    if (error) throw error;
+    sesionAdmin = data.session;
+    avisoAdminSupabase = "";
+  } catch (error) {
+    avisoAdminSupabase = obtenerMensajeErrorSupabase(error, "No se pudo verificar la sesión de administración.");
+  } finally {
+    sesionSupabaseVerificada = true;
+  }
+  if (obtenerRuta().tipo === "admin") renderizarRuta();
+  if (sesionAdminActiva() && obtenerRuta().tipo === "admin") {
+    void poblarCatalogoInicialSupabase();
+  }
+}
+
+let productos = productosIniciales;
 
 const categorias = [
   { slug: "todos", nombre: "Todos" },
@@ -267,10 +363,38 @@ function atributosRespaldoImagen() {
   return `onerror="this.onerror=null;this.src='${IMAGEN_RESPALDO}'"`;
 }
 
+function construirRutaApp(ruta) {
+  let pathname = String(ruta || "/");
+  if (BASE_PATH && (pathname === BASE_PATH || pathname.startsWith(`${BASE_PATH}/`))) {
+    pathname = pathname.slice(BASE_PATH.length) || "/";
+  }
+  if (!pathname.startsWith("/")) pathname = `/${pathname}`;
+  return `${BASE_PATH}${pathname === "/" ? "/" : pathname}`;
+}
+
+function actualizarEnlacesInternos() {
+  document.querySelectorAll('a[data-link][href]').forEach((enlace) => {
+    const url = new URL(enlace.getAttribute("href"), window.location.origin);
+    if (url.origin !== window.location.origin) return;
+    enlace.setAttribute(
+      "href",
+      `${construirRutaApp(url.pathname)}${url.search}${url.hash}`
+    );
+  });
+}
+
 function obtenerRutaImagen(imagen) {
-  return imagen.startsWith("/") || /^(?:https?:|data:)/i.test(imagen)
-    ? imagen
-    : `/${imagen}`;
+  const valor = String(imagen || "");
+  if (/^(?:https?:|data:)/i.test(valor)) return valor;
+  const sinBase = BASE_PATH && (valor === BASE_PATH || valor.startsWith(`${BASE_PATH}/`))
+    ? valor.slice(BASE_PATH.length)
+    : valor;
+  const ruta = sinBase.replace(/^\/+/, "");
+  return ruta.startsWith("img/")
+    ? `${BASE_PATH}/${ruta}`
+    : valor.startsWith("/")
+      ? `${BASE_PATH}${valor}`
+      : `${BASE_PATH}/${ruta}`;
 }
 
 function obtenerSlug(producto) {
@@ -286,7 +410,7 @@ function formatoPrecio(precio) {
 }
 
 function obtenerUrlProducto(producto) {
-  return `${window.location.origin}/producto/${obtenerSlug(producto)}`;
+  return `${window.location.origin}${construirRutaApp(`/producto/${obtenerSlug(producto)}`)}`;
 }
 
 function crearUrlWhatsApp(producto, talla = "", consultaTalla = false) {
@@ -832,13 +956,16 @@ function renderContacto() {
 }
 
 function renderAdminLogin() {
+  const mensajeConfiguracion = avisoAdminSupabase || (!supabaseClient
+    ? "Configura SUPABASE_URL y SUPABASE_ANON_KEY en js/app.js y verifica que el SDK de Supabase se haya cargado."
+    : "");
   return `
     <section class="admin-page" aria-label="Acceso al panel de administración">
       <dialog id="admin-login-modal" class="site-modal admin-login-modal" aria-labelledby="admin-login-title">
         <div class="admin-modal-content">
-          <p class="eyebrow">Acceso local de demostración</p>
+          <p class="eyebrow">Acceso seguro</p>
           <h1 id="admin-login-title">SORELLE · ADMINISTRACIÓN</h1>
-          <p class="admin-security-note">Este acceso funciona únicamente en este navegador y no protege información real. Las credenciales están definidas en el JavaScript público.</p>
+          <p class="admin-security-note">Ingresa con la cuenta autorizada en Supabase Auth. Los cambios del catálogo se guardan en la base de datos.</p>
           <form id="admin-login-form" class="admin-form">
             <label class="form-field">
               <span>Correo</span>
@@ -848,7 +975,7 @@ function renderAdminLogin() {
               <span>Contraseña</span>
               <input name="contrasena" type="password" autocomplete="current-password" required>
             </label>
-            <p id="admin-login-error" class="admin-message is-error" role="alert" hidden></p>
+            <p id="admin-login-error" class="admin-message is-error" role="alert"${mensajeConfiguracion ? "" : " hidden"}>${escaparHtml(mensajeConfiguracion)}</p>
             <div class="admin-form-actions">
               <button type="submit" class="admin-primary-button">Ingresar</button>
               <button type="button" class="admin-secondary-button" data-action="admin-cancel">Cancelar</button>
@@ -888,8 +1015,9 @@ function renderAdminFilas(lista) {
 
 function renderAdminPanel() {
   const conteo = productos.length;
-  const mensaje = avisoPersistencia
-    ? `<p id="admin-message" class="admin-message is-error" role="alert">${escaparHtml(avisoPersistencia)}</p>`
+  const mensajeAdmin = avisoAdminSupabase || avisoCatalogoSupabase;
+  const mensaje = mensajeAdmin
+    ? `<p id="admin-message" class="admin-message is-error" role="alert">${escaparHtml(mensajeAdmin)}</p>`
     : '<p id="admin-message" class="admin-message" role="status" hidden></p>';
 
   return `
@@ -897,9 +1025,9 @@ function renderAdminPanel() {
       <div class="admin-panel">
         <header class="admin-panel-header">
           <div>
-            <p class="eyebrow">SORELLE · Gestión local</p>
+            <p class="eyebrow">SORELLE · Gestión de catálogo</p>
             <h1 id="admin-panel-title">Administración</h1>
-            <p>Los cambios se guardan en el almacenamiento de este navegador.</p>
+            <p>Los cambios se guardan directamente en Supabase.</p>
           </div>
           <div class="admin-header-actions">
             <button type="button" class="admin-secondary-button" data-action="admin-back-store">Volver a la tienda</button>
@@ -967,6 +1095,10 @@ function renderAdminPanel() {
               </select>
             </label>
             <label class="form-field">
+              <span>Etiqueta (opcional)</span>
+              <input name="etiqueta" type="text" maxlength="24" placeholder="NEW">
+            </label>
+            <label class="form-field">
               <span>Referencia</span>
               <input name="ref" type="text" maxlength="30" required>
             </label>
@@ -1026,6 +1158,13 @@ function renderAdminPanel() {
     </section>`;
 }
 
+function renderAdminLoading() {
+  return `
+    <section class="admin-page" aria-label="Acceso al panel de administración">
+      <p class="admin-message" role="status">Verificando la sesión segura de Supabase…</p>
+    </section>`;
+}
+
 function renderNoEncontrado() {
   return `
     <section class="not-found">
@@ -1034,6 +1173,17 @@ function renderNoEncontrado() {
       <p>Revisa la dirección o vuelve a explorar nuestra colección.</p>
       <a href="/" data-link class="hero-button">Volver al inicio</a>
     </section>`;
+}
+
+function restaurarRuta404() {
+  const parametros = new URLSearchParams(window.location.search);
+  const rutaSolicitada = parametros.get("sorelle_route");
+  if (!rutaSolicitada) return;
+
+  const url = new URL(rutaSolicitada, window.location.origin);
+  if (url.origin !== window.location.origin) return;
+  const ruta = `${construirRutaApp(url.pathname)}${url.search}${url.hash}`;
+  window.history.replaceState({}, "", ruta);
 }
 
 function obtenerRuta() {
@@ -1045,6 +1195,9 @@ function obtenerRuta() {
     return { tipo: "no-encontrado" };
   }
 
+  if (BASE_PATH && (pathname === BASE_PATH || pathname.startsWith(`${BASE_PATH}/`))) {
+    pathname = pathname.slice(BASE_PATH.length) || "/";
+  }
   const ruta = pathname.replace(/\/+$/, "") || "/";
   if (ruta === "/" || ruta === "/inicio") return { tipo: "inicio" };
   if (ruta === "/admin") return { tipo: "admin" };
@@ -1159,15 +1312,6 @@ function cerrarModal(boton) {
   }
 }
 
-function sesionAdminActiva() {
-  try {
-    return window.sessionStorage.getItem(ADMIN_SESSION_KEY) === "activa";
-  } catch (error) {
-    console.error("No se pudo consultar la sesión local de administración.", error);
-    return false;
-  }
-}
-
 function mostrarMensajeAdmin(mensaje, esError = false, selector = "#admin-message") {
   const elemento = document.querySelector(selector);
   if (!elemento) {
@@ -1177,6 +1321,103 @@ function mostrarMensajeAdmin(mensaje, esError = false, selector = "#admin-messag
   elemento.textContent = mensaje;
   elemento.hidden = !mensaje;
   elemento.classList.toggle("is-error", esError);
+}
+
+async function iniciarSesionAdmin(evento) {
+  evento.preventDefault();
+  const formulario = evento.target;
+  const mensaje = document.querySelector("#admin-login-error");
+  const boton = formulario.querySelector('[type="submit"]');
+  if (!supabaseClient) {
+    mostrarMensajeAdmin(
+      "Supabase no está configurado. Reemplaza la URL y la clave anon en js/app.js y vuelve a cargar la página.",
+      true,
+      "#admin-login-error"
+    );
+    return;
+  }
+
+  const datos = new FormData(formulario);
+  const email = String(datos.get("correo") || "").trim();
+  const password = String(datos.get("contrasena") || "");
+  if (boton) boton.disabled = true;
+  if (mensaje) mensaje.hidden = true;
+
+  try {
+    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+    if (error) {
+      const credencialesInvalidas = /invalid login credentials|invalid credentials/i.test(error.message || "");
+      if (credencialesInvalidas) {
+        mostrarMensajeAdmin("Correo o contraseña incorrectos.", true, "#admin-login-error");
+        formulario.elements.namedItem("contrasena").value = "";
+        formulario.elements.namedItem("contrasena").focus();
+        if (boton) boton.disabled = false;
+        return;
+      }
+      throw error;
+    }
+    if (!data.session) throw new Error("Supabase Auth no devolvió una sesión activa.");
+    sesionAdmin = data.session;
+    avisoAdminSupabase = "";
+    renderizarRuta();
+    window.scrollTo(0, 0);
+  } catch (error) {
+    const mensajeError = obtenerMensajeErrorSupabase(error, "No se pudo iniciar sesión con Supabase Auth.");
+    mostrarMensajeAdmin(mensajeError, true, "#admin-login-error");
+    formulario.elements.namedItem("contrasena").value = "";
+    formulario.elements.namedItem("contrasena").focus();
+    if (boton) boton.disabled = false;
+  }
+}
+
+async function cerrarSesionAdmin() {
+  if (!supabaseClient) {
+    mostrarMensajeAdmin("No hay una conexión de Supabase disponible para cerrar la sesión.", true);
+    return;
+  }
+  try {
+    const { error } = await supabaseClient.auth.signOut();
+    if (error) throw error;
+    sesionAdmin = null;
+    navegarA("/");
+  } catch (error) {
+    avisoAdminSupabase = obtenerMensajeErrorSupabase(error, "No se pudo cerrar la sesión de Supabase.");
+    mostrarMensajeAdmin(avisoAdminSupabase, true);
+  }
+}
+
+async function eliminarProductoAdmin(id) {
+  const producto = productos.find((item) => item.id === id);
+  if (!producto) {
+    mostrarMensajeAdmin("No se encontró el producto que intentas eliminar.", true);
+    return;
+  }
+  if (!window.confirm(`¿Eliminar "${producto.nombre}" del catálogo de Supabase?`)) return;
+  if (!supabaseClient || !sesionAdminActiva()) {
+    mostrarMensajeAdmin("La sesión de Supabase no está activa. Vuelve a ingresar para eliminar prendas.", true);
+    return;
+  }
+
+  try {
+    const { data, error } = await supabaseClient
+      .from("productos")
+      .delete()
+      .eq("id", id)
+      .select("id");
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length !== 1) {
+      throw new Error("Supabase no confirmó la eliminación de la prenda.");
+    }
+    productos = productos.filter((item) => item.id !== id);
+    avisoAdminSupabase = "";
+    renderizarRuta();
+  } catch (error) {
+    avisoAdminSupabase = obtenerMensajeErrorSupabase(
+      error,
+      "No se pudo eliminar la prenda de Supabase. Revisa los permisos y las políticas RLS."
+    );
+    mostrarMensajeAdmin(avisoAdminSupabase, true);
+  }
 }
 
 function actualizarListadoAdmin() {
@@ -1243,6 +1484,7 @@ function abrirEditorProducto(id = null) {
   formulario.elements.namedItem("audiencia").value = producto?.audiencia || "mujer";
   formulario.elements.namedItem("precio").value = Number.isFinite(producto?.precio) ? String(producto.precio) : "";
   formulario.elements.namedItem("disponibilidad").value = producto?.disponibilidad || "Disponible";
+  formulario.elements.namedItem("etiqueta").value = producto?.etiqueta || "";
   formulario.elements.namedItem("ref").value = producto?.ref || `SR-${String(Math.max(0, ...productos.map((item) => item.id)) + 1).padStart(3, "0")}`;
   formulario.elements.namedItem("material").value = producto?.material || "Material por confirmar";
   formulario.elements.namedItem("fit").value = producto?.fit || "Corte por confirmar";
@@ -1266,7 +1508,7 @@ function abrirEditorProducto(id = null) {
   abrirModal("admin-product-modal");
 }
 
-function guardarProductoAdmin(evento) {
+async function guardarProductoAdmin(evento) {
   evento.preventDefault();
   const formulario = evento.target;
   const datos = new FormData(formulario);
@@ -1275,6 +1517,7 @@ function guardarProductoAdmin(evento) {
   const nombre = String(datos.get("nombre") || "").trim();
   const descripcion = String(datos.get("descripcion") || "").trim();
   const ref = String(datos.get("ref") || "").trim().replace(/^REF:\s*/i, "");
+  const etiqueta = String(datos.get("etiqueta") || "").trim();
   const material = String(datos.get("material") || "").trim();
   const fit = String(datos.get("fit") || "").trim();
   const cuidados = String(datos.get("cuidados") || "").trim();
@@ -1326,6 +1569,7 @@ function guardarProductoAdmin(evento) {
     categoria: String(datos.get("categoria")),
     audiencia: String(datos.get("audiencia")),
     precio,
+    etiqueta: etiqueta || null,
     material,
     fit,
     colorNombre: String(datos.get("colorNombre") || "Consultar").trim() || "Consultar",
@@ -1348,13 +1592,50 @@ function guardarProductoAdmin(evento) {
       Público: String(datos.get("audiencia")) === "hombre" ? "Hombre" : "Mujer"
     }
   };
-  const actualizados = existente
-    ? productos.map((item) => item.id === existente.id ? producto : item)
-    : [...productos, producto];
+  if (!supabaseClient || !sesionAdminActiva()) {
+    mostrarMensajeAdmin("La sesión de Supabase no está activa. Vuelve a ingresar para guardar cambios.", true);
+    return;
+  }
 
-  if (!guardarProductosPersistidos(actualizados)) return;
-  productos = actualizados;
-  renderizarRuta();
+  const botonGuardar = document.querySelector("#admin-save-product");
+  if (botonGuardar) botonGuardar.disabled = true;
+  try {
+    let filaGuardada;
+    if (existente) {
+      const cambios = productoParaSupabase(producto);
+      delete cambios.id;
+      const { data, error } = await supabaseClient
+        .from("productos")
+        .update(cambios)
+        .eq("id", existente.id)
+        .select()
+        .single();
+      if (error) throw error;
+      filaGuardada = data;
+    } else {
+      const { data, error } = await supabaseClient
+        .from("productos")
+        .insert([productoParaSupabase(producto)])
+        .select()
+        .single();
+      if (error) throw error;
+      filaGuardada = data;
+    }
+
+    const productoGuardado = productoDesdeSupabase(filaGuardada);
+    productos = existente
+      ? productos.map((item) => item.id === existente.id ? productoGuardado : item)
+      : [...productos, productoGuardado];
+    avisoAdminSupabase = "";
+    renderizarRuta();
+  } catch (error) {
+    avisoAdminSupabase = obtenerMensajeErrorSupabase(
+      error,
+      "No se pudo guardar la prenda en Supabase. Revisa los permisos, las políticas RLS y las columnas de la tabla productos."
+    );
+    mostrarMensajeAdmin(avisoAdminSupabase, true);
+    if (botonGuardar) botonGuardar.disabled = false;
+  }
 }
 
 function procesarImagenCargada(evento) {
@@ -1370,7 +1651,7 @@ function procesarImagenCargada(evento) {
   }
   if (archivo.size > MAX_IMAGE_FILE_SIZE) {
     archivoInput.value = "";
-    mostrarMensajeAdmin("La imagen debe pesar 2 MB o menos para guardarse en el almacenamiento local.", true, "#admin-image-error");
+    mostrarMensajeAdmin("La imagen debe pesar 2 MB o menos para guardarse en el registro del catálogo.", true, "#admin-image-error");
     return;
   }
 
@@ -1444,7 +1725,9 @@ function renderizarRuta() {
       break;
     case "admin":
       adminState.busqueda = "";
-      app.innerHTML = sesionAdminActiva() ? renderAdminPanel() : renderAdminLogin();
+      app.innerHTML = supabaseClient && !sesionSupabaseVerificada
+        ? renderAdminLoading()
+        : sesionAdminActiva() ? renderAdminPanel() : renderAdminLogin();
       document.title = "Administración | SORELLE";
       break;
     default:
@@ -1453,10 +1736,22 @@ function renderizarRuta() {
   }
 
   actualizarNavegacion(ruta.tipo);
+  actualizarEnlacesInternos();
   cerrarMenuMovil();
   cerrarPanelFiltros();
-  if (ruta.tipo === "admin" && !sesionAdminActiva()) {
+  if (ruta.tipo === "admin" && !sesionAdminActiva() && (!supabaseClient || sesionSupabaseVerificada)) {
     abrirModal("admin-login-modal");
+  }
+  if (ruta.tipo === "admin" && sesionAdminActiva() && catalogoSupabaseVacio) {
+    window.setTimeout(() => {
+      if (obtenerRuta().tipo === "admin") void poblarCatalogoInicialSupabase();
+    }, 0);
+  }
+  if (avisoCatalogoSupabase && ruta.tipo === "catalogo") {
+    app.insertAdjacentHTML(
+      "afterbegin",
+      `<p class="supabase-catalog-notice" role="alert">${escaparHtml(avisoCatalogoSupabase)}</p>`
+    );
   }
   if (ruta.tipo === "inicio") iniciarCarruselDestacadas();
 }
@@ -1465,7 +1760,7 @@ function navegarA(urlDestino) {
   const url = new URL(urlDestino, window.location.origin);
   if (url.origin !== window.location.origin) return;
 
-  const destino = `${url.pathname}${url.search}${url.hash}`;
+  const destino = `${construirRutaApp(url.pathname)}${url.search}${url.hash}`;
   const actual = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (destino === actual) {
     cerrarMenuMovil();
@@ -1652,12 +1947,7 @@ document.addEventListener("click", (evento) => {
       navegarA("/");
       break;
     case "admin-logout":
-      try {
-        window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
-      } catch (error) {
-        console.error("No se pudo cerrar la sesión local de administración.", error);
-      }
-      navegarA("/");
+      void cerrarSesionAdmin();
       break;
     case "admin-new-product":
       abrirEditorProducto();
@@ -1667,16 +1957,7 @@ document.addEventListener("click", (evento) => {
       break;
     case "admin-delete-product": {
       const id = Number(accion.dataset.productId);
-      const producto = productos.find((item) => item.id === id);
-      if (!producto) {
-        mostrarMensajeAdmin("No se encontró el producto que intentas eliminar.", true);
-        return;
-      }
-      if (!window.confirm(`¿Eliminar "${producto.nombre}" del catálogo local?`)) return;
-      const actualizados = productos.filter((item) => item.id !== id);
-      if (!guardarProductosPersistidos(actualizados)) return;
-      productos = actualizados;
-      renderizarRuta();
+      void eliminarProductoAdmin(id);
       break;
     }
     case "admin-close-product-modal":
@@ -1722,35 +2003,15 @@ document.addEventListener("change", (evento) => {
 
 document.addEventListener("submit", (evento) => {
   if (evento.target.matches("#admin-login-form")) {
-    evento.preventDefault();
-    const datos = new FormData(evento.target);
-    const correo = String(datos.get("correo") || "").trim().toLowerCase();
-    const contrasena = String(datos.get("contrasena") || "");
-    const mensaje = document.querySelector("#admin-login-error");
-
-    if (correo !== CREDENCIALES_ADMIN_DEMO.correo || contrasena !== CREDENCIALES_ADMIN_DEMO.contrasena) {
-      mensaje.textContent = "Correo o contraseña incorrectos.";
-      mensaje.hidden = false;
-      evento.target.elements.namedItem("contrasena").value = "";
-      evento.target.elements.namedItem("contrasena").focus();
-      return;
-    }
-
-    try {
-      window.sessionStorage.setItem(ADMIN_SESSION_KEY, "activa");
-    } catch (error) {
-      console.error("No se pudo guardar la sesión local de administración.", error);
-      mensaje.textContent = "El navegador no permitió iniciar una sesión local. Revisa los permisos de almacenamiento.";
-      mensaje.hidden = false;
-      return;
-    }
-    renderizarRuta();
-    window.scrollTo(0, 0);
+    void iniciarSesionAdmin(evento);
     return;
   }
 
   if (evento.target.matches("#admin-product-form")) {
-    guardarProductoAdmin(evento);
+    void guardarProductoAdmin(evento).catch((error) => {
+      avisoAdminSupabase = obtenerMensajeErrorSupabase(error, "Ocurrió un error inesperado al guardar la prenda.");
+      mostrarMensajeAdmin(avisoAdminSupabase, true);
+    });
     return;
   }
 
@@ -1846,25 +2107,32 @@ window.addEventListener("popstate", () => {
   window.scrollTo(0, 0);
 });
 
-window.addEventListener("storage", (evento) => {
-  if (evento.key !== PRODUCTOS_STORAGE_KEY) return;
-  try {
-    const almacenados = evento.newValue === null
-      ? productosIniciales
-      : JSON.parse(evento.newValue);
-    if (!Array.isArray(almacenados)) throw new TypeError("El catálogo actualizado debe ser una lista de productos.");
-    productos = almacenados.map(normalizarProductoPersistido);
-    avisoPersistencia = "";
-    renderizarRuta();
-  } catch (error) {
-    avisoPersistencia = "No se pudo actualizar el catálogo desde otra pestaña.";
-    console.error(avisoPersistencia, error);
-    if (window.location.pathname === "/admin") mostrarMensajeAdmin(avisoPersistencia, true);
-  }
-});
-
 if ("scrollRestoration" in window.history) {
   window.history.scrollRestoration = "manual";
 }
 
+restaurarRuta404();
 renderizarRuta();
+
+if (supabaseClient) {
+  supabaseClient.auth.onAuthStateChange((eventoAuth, sesion) => {
+    sesionAdmin = sesion;
+    sesionSupabaseVerificada = true;
+    avisoAdminSupabase = "";
+    if (obtenerRuta().tipo === "admin") {
+      renderizarRuta();
+      if (sesionAdminActiva()) {
+        window.setTimeout(() => {
+          if (obtenerRuta().tipo !== "admin") return;
+          if (eventoAuth === "INITIAL_SESSION" || eventoAuth === "SIGNED_IN") {
+            void cargarProductosSupabase();
+          } else {
+            void poblarCatalogoInicialSupabase();
+          }
+        }, 0);
+      }
+    }
+  });
+  void cargarProductosSupabase();
+  void verificarSesionSupabase();
+}

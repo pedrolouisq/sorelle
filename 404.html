@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#FAF9F6">
+  <title>Casa de modas SORELLE | Cartagena</title>
+  <script>
+    (function () {
+      var pathname = window.location.pathname;
+      var basePath = pathname.startsWith("/sorelle") ? "/sorelle" : "";
+      var baseHref = window.location.origin + (basePath ? basePath + "/" : "/");
+      document.write('<base href="' + baseHref + '">');
+      var stylesheet = document.createElement("link");
+      stylesheet.rel = "stylesheet";
+      stylesheet.href = "css/styles.css";
+      document.head.appendChild(stylesheet);
+
+      if (basePath && (pathname === basePath || pathname.startsWith(basePath + "/"))) {
+        pathname = pathname.slice(basePath.length) || "/";
+      }
+      var requestedRoute = pathname + window.location.search + window.location.hash;
+      window.sorelle404Destination = (basePath || "") + "/?sorelle_route=" + encodeURIComponent(requestedRoute);
+    }());
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="site-nav" aria-label="Navegación principal">
+      <a href="/" data-link data-nav="inicio" class="brand brand-metallic" aria-label="SORELLE, ir al inicio">SORELLE</a>
+      <button type="button" class="menu-toggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="primary-links">
+        <span class="menu-line"></span>
+        <span class="menu-line"></span>
+        <span class="menu-line"></span>
+      </button>
+      <div id="primary-links" class="nav-links">
+        <a href="/catalogo" data-link data-nav="catalogo">Catálogo</a>
+        <a href="/nosotros" data-link data-nav="nosotros">Nosotros</a>
+        <a href="/contacto" data-link data-nav="contacto">Contacto</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="app" class="app-main" aria-live="polite">
+    <section class="not-found">
+      <p class="eyebrow">SORELLE</p>
+      <h1>Redirigiendo…</h1>
+      <p>Estamos abriendo la página solicitada.</p>
+    </section>
+  </main>
+
+  <nav class="footer-pills" aria-label="Enlaces de ayuda">
+    <button type="button" class="footer-pill" data-action="open-faq">Preguntas frecuentes</button>
+    <button type="button" class="footer-pill" data-action="open-size-guide">Guía de tallas</button>
+    <a class="footer-pill" href="https://wa.me/573012125605" target="_blank" rel="noopener noreferrer">Atención por WhatsApp</a>
+  </nav>
+
+  <footer class="site-footer">
+    <div class="footer-content">
+      <div class="footer-brand">
+        <a href="/" data-link class="brand brand-metallic">SORELLE</a>
+        <p>Casa de modas para vestir cada momento con estilo propio.</p>
+      </div>
+      <div class="footer-column">
+        <h2>Explora</h2>
+        <a href="/catalogo" data-link>Catálogo</a>
+        <a href="/nosotros" data-link>Nosotros</a>
+        <a href="/contacto" data-link>Contacto</a>
+      </div>
+      <div class="footer-column">
+        <h2>Hablemos</h2>
+        <a href="tel:+573012125605">301 2125605</a>
+        <a href="https://wa.me/573012125605" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      </div>
+      <div class="footer-column">
+        <h2>Visítanos</h2>
+        <address>Cartagena de Indias<br>CP 470001, Colombia</address>
+        <p>Lunes a Sábado<br>de 8:00 a. m. a 5:00 p. m.</p>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© 2026 SORELLE. Todos los derechos reservados.</span>
+      <button type="button" class="admin-entry" data-action="go-admin" aria-label="Acceso al panel de administración" title="Administración">Administración</button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var appScript = document.createElement("script");
+      appScript.src = "js/app.js";
+      var supabaseScript = document.createElement("script");
+      supabaseScript.src = "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";
+      supabaseScript.onload = function () { document.body.appendChild(appScript); };
+      supabaseScript.onerror = function () { document.body.appendChild(appScript); };
+      document.body.appendChild(supabaseScript);
+      window.location.replace(window.sorelle404Destination);
+    }());
+  </script>
+</body>
+</html>
