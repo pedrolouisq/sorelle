@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#FAF9F6">
+  <meta name="description" content="SORELLE, casa de modas en Cartagena de Indias. Prendas seleccionadas y asesoría personalizada para vestir cada ocasión.">
+  <title>Casa de modas SORELLE | Cartagena</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="site-nav" aria-label="Navegación principal">
+      <a href="/" data-link data-nav="inicio" class="brand brand-metallic" aria-label="SORELLE, ir al inicio">SORELLE</a>
+      <button type="button" class="menu-toggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="primary-links">
+        <span class="menu-line"></span>
+        <span class="menu-line"></span>
+        <span class="menu-line"></span>
+      </button>
+      <div id="primary-links" class="nav-links">
+        <a href="/catalogo" data-link data-nav="catalogo">Catálogo</a>
+        <a href="/nosotros" data-link data-nav="nosotros">Nosotros</a>
+        <a href="/contacto" data-link data-nav="contacto">Contacto</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="app" class="app-main" aria-live="polite"></main>
+
+  <nav class="footer-pills" aria-label="Enlaces de ayuda">
+    <button type="button" class="footer-pill" data-action="open-faq">Preguntas frecuentes</button>
+    <button type="button" class="footer-pill" data-action="open-size-guide">Guía de tallas</button>
+    <a class="footer-pill" href="https://wa.me/573012125605" target="_blank" rel="noopener noreferrer">Atención por WhatsApp</a>
+  </nav>
+
+  <footer class="site-footer">
+    <div class="footer-content">
+      <div class="footer-brand">
+        <a href="/" data-link class="brand brand-metallic">SORELLE</a>
+        <p>Casa de modas para vestir cada momento con estilo propio.</p>
+      </div>
+      <div class="footer-column">
+        <h2>Explora</h2>
+        <a href="/catalogo" data-link>Catálogo</a>
+        <a href="/nosotros" data-link>Nosotros</a>
+        <a href="/contacto" data-link>Contacto</a>
+      </div>
+      <div class="footer-column">
+        <h2>Hablemos</h2>
+        <a href="tel:+573012125605">301 2125605</a>
+        <a href="https://wa.me/573012125605" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      </div>
+      <div class="footer-column">
+        <h2>Visítanos</h2>
+        <address>Cartagena de Indias<br>CP 470001, Colombia</address>
+        <p>Lunes a Sábado<br>de 8:00 a. m. a 5:00 p. m.</p>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>© 2026 SORELLE. Todos los derechos reservados.</span>
+      <button type="button" class="admin-entry" data-action="go-admin" aria-label="Acceso al panel de administración" title="Administración">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="3.25" y="7" width="9.5" height="7" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect>
+          <path d="M5.25 7V4.75a2.75 2.75 0 0 1 5.5 0V7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path>
+        </svg>
+      </button>
+    </div>
+  </footer>
+
+  <dialog id="size-guide-modal" class="site-modal" aria-labelledby="size-guide-title">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">SORELLE</p>
+        <h2 id="size-guide-title">Guía de tallas</h2>
+      </div>
+      <button type="button" class="modal-close" data-action="close-modal" aria-label="Cerrar guía de tallas">×</button>
+    </div>
+    <div class="modal-content">
+      <p>Medidas aproximadas en centímetros. Si estás entre dos tallas, escríbenos y te asesoramos.</p>
+      <div class="size-table-wrap">
+        <table class="size-table">
+          <thead><tr><th>Talla</th><th>Busto</th><th>Cintura</th><th>Cadera</th></tr></thead>
+          <tbody>
+            <tr><th>XS</th><td>80–84</td><td>60–64</td><td>86–90</td></tr>
+            <tr><th>S</th><td>85–89</td><td>65–69</td><td>91–95</td></tr>
+            <tr><th>M</th><td>90–94</td><td>70–74</td><td>96–100</td></tr>
+            <tr><th>L</th><td>95–101</td><td>75–81</td><td>101–107</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="modal-action" data-action="close-modal">Entendido</button>
+    </div>
+  </dialog>
+
+  <dialog id="faq-modal" class="site-modal" aria-labelledby="faq-title">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">Estamos para ayudarte</p>
+        <h2 id="faq-title">Preguntas frecuentes</h2>
+      </div>
+      <button type="button" class="modal-close" data-action="close-modal" aria-label="Cerrar preguntas frecuentes">×</button>
+    </div>
+    <div class="modal-content faq-content">
+      <details><summary>¿Cómo consulto la disponibilidad de una prenda?</summary><p>Escríbenos por WhatsApp con el nombre de la prenda y te confirmaremos colores y tallas disponibles.</p></details>
+      <details><summary>¿Puedo recibir asesoría para elegir mi talla?</summary><p>Sí. Compártenos tus medidas y nuestro equipo te orientará con la guía y el ajuste de cada prenda.</p></details>
+      <details><summary>¿Dónde está ubicada SORELLE?</summary><p>Estamos en Cartagena de Indias, Colombia. Contáctanos para recibir información de visita.</p></details>
+      <a class="modal-action" href="https://wa.me/573012125605" target="_blank" rel="noopener noreferrer">Escríbenos por WhatsApp</a>
+    </div>
+  </dialog>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
